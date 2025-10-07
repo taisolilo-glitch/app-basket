@@ -1,0 +1,648 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Rotaciones Basket — Planificador de 8 cuartos</title>
+<style>
+  :root{font-family:system-ui,-apple-system,Segoe UI,Roboto,"Helvetica Neue",Arial; --accent:#1e88e5;}
+  body{margin:12px; color:#111;}
+  h1{margin:0 0 8px 0; font-size:20px;}
+  .topbar{display:flex; gap:12px; flex-wrap:wrap; align-items:center; margin-bottom:12px;}
+  .panel{border:1px solid #ddd; padding:10px; border-radius:8px; background:#fafafa;}
+  label{display:block; font-size:13px; margin-bottom:6px;}
+  input[type="number"], input[type="text"], select{padding:6px; border:1px solid #ccc; border-radius:6px; width:100%;}
+  button{padding:8px 10px; border-radius:6px; border:0; background:var(--accent); color:white; cursor:pointer;}
+  button.secondary{background:#4caf50;}
+  button.warn{background:#f57c00;}
+  .flex{display:flex; gap:8px;}
+  .col{flex:1;}
+  #gridWrap{overflow:auto; margin-top:12px;}
+  table.grid{border-collapse:collapse; width:100%;}
+  table.grid th, table.grid td{border:1px solid #e2e2e2; padding:6px; text-align:center; min-width:58px;}
+  table.grid th{background:#f0f4f8; position:sticky; top:0; z-index:2;}
+  .playerName{text-align:left; padding-left:10px; width:220px;}
+  .xcell{font-weight:800; color:#2e7d32; cursor:pointer; user-select:none;}
+  .xcell.off{color:#bbb;}
+  .col.current{background:#fff8e1;}
+  .warning{color:#b71c1c; font-weight:700;}
+  .small{font-size:12px; color:#444;}
+  .stats{margin-top:8px;}
+  .playerRowWarn{background:#fff0f0;}
+  .controls{display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;}
+  .footerNote{margin-top:12px; font-size:12px; color:#666;}
+  .badge{display:inline-block; padding:4px 8px; border-radius:12px; background:#eee; font-size:12px;}
+  input[type=file]{display:none;}
+  .danger{color:#b71c1c;}
+  @media (max-width:720px){
+    .playerName{width:140px;}
+    table.grid th, table.grid td{min-width:46px; padding:6px;}
+  }
+</style>
+</head>
+<body>
+  <h1>Rotaciones Basket — Planificador (8 cuartos)</h1>
+  <div class="topbar">
+    <div class="panel" style="min-width:260px;">
+      <strong>Ajustes</strong>
+      <div style="margin-top:6px;">
+        <label>Cuartos: <input id="inpQuarters" type="number" min="1" max="12" value="8"></label>
+        <label>Minutos por cuarto: <input id="inpQuarterMin" type="number" min="1" max="30" value="6"></label>
+        <label>Mínimo por jugador (cuartos): <input id="inpMinPer" type="number" min="0" max="12" value="2"></label>
+        <label>Máximo por jugador (cuartos): <input id="inpMaxPer" type="number" min="1" max="12" value="7"></label>
+        <label>Jugadores en cancha (máx): <input id="inpOnCourt" type="number" min="1" max="10" value="5"></label>
+        <div style="margin-top:8px;" class="flex">
+          <button id="applySettings">Aplicar ajustes</button>
+          <button id="resetAll" class="warn">Limpiar todo</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel col" style="min-width:300px;">
+      <strong>Jugadores</strong>
+      <div style="display:flex; gap:8px; margin-top:6px;">
+        <input id="newPlayerName" type="text" placeholder="Nombre jugador (p.ej. Pau)" />
+        <button id="addPlayer">Añadir</button>
+      </div>
+      <div id="playersList" class="small" style="margin-top:10px;"></div>
+    </div>
+
+    <div class="panel" style="min-width:240px;">
+      <strong>Control del partido</strong>
+      <div style="margin-top:8px;">
+        <label>Cuarto actual: 
+          <select id="selCurrentQuarter"></select>
+        </label>
+        <div style="margin-top:6px;" class="flex">
+          <button id="prevQuarter">Prev</button>
+          <button id="nextQuarter">Next</button>
+        </div>
+        <div style="margin-top:8px;">
+          <div class="small">Temporizador del cuarto: <span id="timerDisplay">--:--</span></div>
+          <div style="margin-top:6px;" class="flex">
+            <button id="startTimer">Start</button>
+            <button id="stopTimer" class="secondary">Stop</button>
+            <button id="resetTimer">Reset</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="panel" id="gridWrap">
+    <div style="display:flex; align-items:center; justify-content:space-between;">
+      <strong>Planificación de cuartos</strong>
+      <div class="controls">
+        <button id="autoAssign" class="">Auto-asignar (intenta respetar mín/máx)</button>
+        <button id="validate" class="secondary">Validar / Ver avisos</button>
+        <button id="exportCSV">Exportar CSV</button>
+        <button id="exportJSON">Exportar JSON</button>
+        <label style="background:#1e88e5; color:#fff; padding:6px 8px; border-radius:6px; cursor:pointer;">
+          Importar JSON <input id="importFile" type="file" accept="application/json">
+        </label>
+      </div>
+    </div>
+
+    <div id="gridContainer" style="margin-top:10px;"></div>
+
+    <div id="statsArea" class="stats"></div>
+  </div>
+
+  <div class="footerNote panel">
+    <div><strong>Cómo usar (paso a paso):</strong></div>
+    <ol style="margin-top:6px; font-size:13px;">
+      <li>Pulsa "Añadir" para crear los jugadores (escribe el nombre y pulsa Añadir).</li>
+      <li>Haz clic en las celdas (columna = cuarto, fila = jugador) para poner / quitar la "X" (juega ese cuarto).</li>
+      <li>Se aplican reglas: mínimo <span id="noteMin">2</span>, máximo <span id="noteMax">7</span>. La app avisa si hay conflictos.</li>
+      <li>Puedes usar "Auto-asignar" para que intente generar una rotación que cumpla las reglas.</li>
+      <li>Pulsa Start para iniciar el temporizador del cuarto; cuando acabe avanzará automáticamente al cuarto siguiente.</li>
+      <li>Exporta en CSV/JSON para guardar o imprimir; importa JSON para recuperar un plan guardado.</li>
+    </ol>
+  </div>
+
+<script>
+(function(){
+  const STORAGE_KEY = 'rotaciones_basket_state_v1';
+  let state = {
+    quarters: 8,
+    quarterMinutes: 6,
+    minPerPlayer: 2,
+    maxPerPlayer: 7,
+    onCourtMax: 5,
+    players: [],
+    currentQuarter: 1,
+    timerSeconds: 0,
+    timerRunning: false
+  };
+  let timerInterval = null;
+
+  // DOM refs
+  const inpQuarters = document.getElementById('inpQuarters');
+  const inpQuarterMin = document.getElementById('inpQuarterMin');
+  const inpMinPer = document.getElementById('inpMinPer');
+  const inpMaxPer = document.getElementById('inpMaxPer');
+  const inpOnCourt = document.getElementById('inpOnCourt');
+  const applySettingsBtn = document.getElementById('applySettings');
+  const resetAllBtn = document.getElementById('resetAll');
+
+  const newPlayerName = document.getElementById('newPlayerName');
+  const addPlayerBtn = document.getElementById('addPlayer');
+  const playersListDiv = document.getElementById('playersList');
+
+  const gridContainer = document.getElementById('gridContainer');
+  const statsArea = document.getElementById('statsArea');
+
+  const selCurrentQuarter = document.getElementById('selCurrentQuarter');
+  const prevQuarterBtn = document.getElementById('prevQuarter');
+  const nextQuarterBtn = document.getElementById('nextQuarter');
+
+  const startTimerBtn = document.getElementById('startTimer');
+  const stopTimerBtn = document.getElementById('stopTimer');
+  const resetTimerBtn = document.getElementById('resetTimer');
+  const timerDisplay = document.getElementById('timerDisplay');
+
+  const autoAssignBtn = document.getElementById('autoAssign');
+  const validateBtn = document.getElementById('validate');
+  const exportCSVBtn = document.getElementById('exportCSV');
+  const exportJSONBtn = document.getElementById('exportJSON');
+  const importFileInput = document.getElementById('importFile');
+
+  function loadState(){
+    try{
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if(raw){
+        const parsed = JSON.parse(raw);
+        state = Object.assign(state, parsed);
+        state.players.forEach(p=>{
+          p.assignments = p.assignments || [];
+          while(p.assignments.length < state.quarters) p.assignments.push(false);
+          if(p.assignments.length > state.quarters) p.assignments = p.assignments.slice(0,state.quarters);
+        });
+        if(!state.currentQuarter || state.currentQuarter < 1) state.currentQuarter = 1;
+      } else {
+        saveState();
+      }
+    }catch(e){
+      console.error('load error', e);
+    }
+  }
+  function saveState(){
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  }
+  function resetAll(){
+    if(!confirm('¿Limpiar toda la configuración y jugadores?')) return;
+    state = {
+      quarters: 8,
+      quarterMinutes: 6,
+      minPerPlayer: 2,
+      maxPerPlayer: 7,
+      onCourtMax: 5,
+      players: [],
+      currentQuarter: 1,
+      timerSeconds: 0,
+      timerRunning: false
+    };
+    saveState(); renderAll();
+  }
+
+  function renderAll(){
+    inpQuarters.value = state.quarters;
+    inpQuarterMin.value = state.quarterMinutes;
+    inpMinPer.value = state.minPerPlayer;
+    inpMaxPer.value = state.maxPerPlayer;
+    inpOnCourt.value = state.onCourtMax;
+    document.getElementById('noteMin').textContent = state.minPerPlayer;
+    document.getElementById('noteMax').textContent = state.maxPerPlayer;
+
+    selCurrentQuarter.innerHTML = '';
+    for(let i=1;i<=state.quarters;i++){
+      const opt = document.createElement('option'); opt.value = i; opt.textContent = 'Cuarto ' + i;
+      selCurrentQuarter.appendChild(opt);
+    }
+    if(state.currentQuarter > state.quarters) state.currentQuarter = state.quarters;
+    selCurrentQuarter.value = state.currentQuarter;
+
+    if(!state.timerRunning){
+      state.timerSeconds = state.quarterMinutes * 60;
+    }
+    renderTimer();
+
+    playersListDiv.innerHTML = '';
+    if(state.players.length === 0){
+      playersListDiv.textContent = 'Aún no hay jugadores. Añade nombres arriba.';
+    } else {
+      state.players.forEach(p=>{
+        const div = document.createElement('div');
+        div.style.display='flex'; div.style.justifyContent='space-between'; div.style.alignItems='center'; div.style.padding='4px 0';
+        const left = document.createElement('div'); left.textContent = p.name + ' ';
+        const count = computePlayerCount(p);
+        const badge = document.createElement('span'); badge.className='badge'; badge.style.marginLeft='6px'; badge.textContent = count + ' cuartos';
+        left.appendChild(badge);
+        const right = document.createElement('div');
+        const btnRem = document.createElement('button'); btnRem.textContent='Borrar'; btnRem.style.background='#e53935'; btnRem.onclick = ()=>{ if(confirm('Borrar '+p.name+'?')){ removePlayer(p.id); } };
+        right.appendChild(btnRem);
+        div.appendChild(left); div.appendChild(right);
+        playersListDiv.appendChild(div);
+      });
+    }
+
+    renderGrid();
+    renderStats();
+  }
+
+  function renderGrid(){
+    gridContainer.innerHTML = '';
+    const table = document.createElement('table'); table.className='grid';
+    const thead = document.createElement('thead');
+    const trh = document.createElement('tr');
+    const th0 = document.createElement('th'); th0.textContent = 'Jugador'; trh.appendChild(th0);
+    for(let q=1;q<=state.quarters;q++){
+      const th = document.createElement('th');
+      th.textContent = 'Q' + q;
+      if(q === state.currentQuarter) th.classList.add('current');
+      trh.appendChild(th);
+    }
+    thead.appendChild(trh); table.appendChild(thead);
+
+    const tbody = document.createElement('tbody');
+    state.players.forEach(p=>{
+      const tr = document.createElement('tr');
+      const tdName = document.createElement('td'); tdName.className='playerName';
+      tdName.textContent = p.name;
+      tr.appendChild(tdName);
+
+      const pCount = computePlayerCount(p);
+      if(pCount > state.maxPerPlayer) tr.classList.add('playerRowWarn');
+
+      for(let q=0;q<state.quarters;q++){
+        const td = document.createElement('td');
+        if(q+1 === state.currentQuarter) td.classList.add('current');
+        const assigned = !!p.assignments[q];
+        const span = document.createElement('span');
+        span.className = 'xcell ' + (assigned ? '' : 'off');
+        span.textContent = assigned ? 'X' : '-';
+        span.style.cursor = 'pointer';
+        span.dataset.playerId = p.id;
+        span.dataset.quarter = q;
+        span.onclick = handleCellClick;
+        td.appendChild(span);
+        tr.appendChild(td);
+      }
+      tbody.appendChild(tr);
+    });
+
+    table.appendChild(tbody);
+    gridContainer.appendChild(table);
+  }
+
+  function renderStats(){
+    const countsByQuarter = [];
+    for(let q=0;q<state.quarters;q++){
+      countsByQuarter[q] = playersCountInQuarter(q);
+    }
+    let html = '<div style="display:flex; gap:12px; flex-wrap:wrap;">';
+    html += '<div><strong>Resumen jugadores</strong><div class="small" style="margin-top:6px;">';
+    state.players.forEach(p=>{
+      const c = computePlayerCount(p);
+      const warn = c < state.minPerPlayer ? `<span class="small danger"> (falta ${state.minPerPlayer - c})</span>` : '';
+      const warn2 = c > state.maxPerPlayer ? `<span class="small danger"> (exceso ${c - state.maxPerPlayer})</span>` : '';
+      html += `<div>${p.name}: <strong>${c}</strong> ${warn}${warn2}</div>`;
+    });
+    html += '</div></div>';
+
+    html += '<div><strong>Resumen por cuarto</strong><div class="small" style="margin-top:6px;">';
+    for(let q=0;q<state.quarters;q++){
+      const n = countsByQuarter[q];
+      const warn = n > state.onCourtMax ? `<span class="small danger"> (máx ${state.onCourtMax}!)</span>` : '';
+      html += `<div>Q${q+1}: <strong>${n}</strong>${warn}</div>`;
+    }
+    html += '</div></div></div>';
+
+    html += '<div style="margin-top:8px;">';
+    html += '<button id="btnSuggestFix" class="secondary">Sugerir correcciones</button> ';
+    html += '<button id="btnAutoFillMin" class="">Auto-rellenar mínimos</button> ';
+    html += '</div>';
+
+    statsArea.innerHTML = html;
+    document.getElementById('btnSuggestFix').onclick = suggestFixes;
+    document.getElementById('btnAutoFillMin').onclick = autoFillMin;
+  }
+
+  function addPlayer(name){
+    name = (name || '').trim();
+    if(!name){ alert('Escribe un nombre'); return; }
+    const id = 'p' + Date.now() + Math.floor(Math.random()*999);
+    const assignments = new Array(state.quarters).fill(false);
+    state.players.push({id, name, assignments});
+    saveState(); renderAll();
+    newPlayerName.value = '';
+  }
+  function removePlayer(id){
+    state.players = state.players.filter(p=>p.id !== id);
+    saveState(); renderAll();
+  }
+  function handleCellClick(e){
+    const el = e.currentTarget;
+    const pid = el.dataset.playerId;
+    const q = Number(el.dataset.quarter);
+    toggleAssignment(pid, q);
+  }
+  function toggleAssignment(playerId, quarterIndex){
+    const player = state.players.find(p=>p.id === playerId);
+    if(!player) return;
+    const currently = !!player.assignments[quarterIndex];
+    if(!currently){
+      const slotsNow = playersCountInQuarter(quarterIndex);
+      if(slotsNow >= state.onCourtMax){
+        alert('No puedes añadir: ese cuarto ya tiene el máximo de jugadores ('+state.onCourtMax+').');
+        return;
+      }
+      const playerCountNow = computePlayerCount(player);
+      if(playerCountNow >= state.maxPerPlayer){
+        if(!confirm(player.name + ' ya tiene ' + playerCountNow + ' cuartos (máx '+state.maxPerPlayer+'). ¿Permitir más?')) return;
+      }
+    }
+    player.assignments[quarterIndex] = !player.assignments[quarterIndex];
+    saveState(); renderAll();
+  }
+  function playersCountInQuarter(qIndex){
+    return state.players.reduce((acc,p)=> acc + (p.assignments[qIndex] ? 1 : 0), 0);
+  }
+  function computePlayerCount(player){
+    return player.assignments.reduce((s,v)=> s + (v?1:0), 0);
+  }
+
+  function autoAssign(){
+    const P = state.players.length;
+    const Q = state.quarters;
+    const S = state.onCourtMax;
+    const min = state.minPerPlayer;
+    const max = state.maxPerPlayer;
+    if(P === 0){ alert('Añade jugadores antes de auto-asignar.'); return; }
+    const totalSlots = Q * S;
+    if(min * P > totalSlots){
+      alert('Imposible: el mínimo por jugador es '+min+' y no hay suficientes plazas. Slots totales: '+totalSlots+'; mínimo requerido: '+(min*P)+'. Reduce el mínimo o aumenta slots/cuartos.');
+      return;
+    }
+    const assignments = {};
+    state.players.forEach(p=> assignments[p.id] = new Array(Q).fill(false));
+    const slotsRem = new Array(Q).fill(S);
+    for(const p of state.players){
+      let toPlace = min;
+      for(let q=0;q<Q && toPlace>0;q++){
+        if(slotsRem[q] > 0){
+          assignments[p.id][q] = true; slotsRem[q]--; toPlace--;
+        }
+      }
+    }
+    let remainingSlots = slotsRem.reduce((a,b)=>a+b,0);
+    const counts = {};
+    state.players.forEach(p=> counts[p.id] = assignments[p.id].reduce((s,v)=>s+(v?1:0),0));
+    while(remainingSlots > 0){
+      const candidates = state.players.filter(p=> counts[p.id] < max);
+      if(candidates.length === 0) break;
+      candidates.sort((a,b)=> counts[a.id] - counts[b.id]);
+      let placed = false;
+      for(const p of candidates){
+        for(let q=0;q<Q;q++){
+          if(slotsRem[q] > 0 && !assignments[p.id][q]){
+            assignments[p.id][q] = true;
+            slotsRem[q]--; counts[p.id]++; remainingSlots--; placed = true; break;
+          }
+        }
+        if(placed) break;
+      }
+      if(!placed) break;
+    }
+    for(const p of state.players){
+      state.players.find(pp=>pp.id===p.id).assignments = assignments[p.id];
+    }
+    saveState(); renderAll();
+  }
+
+  function autoFillMin(){
+    const min = state.minPerPlayer;
+    const Q = state.quarters;
+    for(const p of state.players){
+      let cur = computePlayerCount(p);
+      if(cur >= min) continue;
+      for(let q=0;q<Q && cur < min;q++){
+        if(!p.assignments[q] && playersCountInQuarter(q) < state.onCourtMax){
+          p.assignments[q] = true; cur++;
+        }
+      }
+    }
+    saveState(); renderAll();
+  }
+
+  function suggestFixes(){
+    const problems = [];
+    for(let q=0;q<state.quarters;q++){
+      const n = playersCountInQuarter(q);
+      if(n > state.onCourtMax) problems.push('Q'+(q+1)+' tiene '+n+' jugadores (máx '+state.onCourtMax+').');
+    }
+    for(const p of state.players){
+      const c = computePlayerCount(p);
+      if(c < state.minPerPlayer) problems.push(p.name + ' tiene sólo ' + c + ' (mín '+state.minPerPlayer+').');
+      if(c > state.maxPerPlayer) problems.push(p.name + ' tiene ' + c + ' (máx '+state.maxPerPlayer+').');
+    }
+    if(problems.length === 0){
+      alert('No se detectaron problemas. Plan válido (según reglas configuradas).');
+    } else {
+      alert('Problemas detectados:\\n- ' + problems.join('\\n- '));
+    }
+  }
+
+  function exportCSV(){
+    if(state.players.length === 0){ alert('No hay jugadores para exportar.'); return; }
+    let csv = 'Player';
+    for(let q=1;q<=state.quarters;q++) csv += ',Q' + q;
+    csv += '\\n';
+    for(const p of state.players){
+      const row = [escapeCSV(p.name)];
+      for(let q=0;q<state.quarters;q++){
+        row.push(p.assignments[q] ? 'X' : '');
+      }
+      csv += row.join(',') + '\\n';
+    }
+    downloadText(csv, 'rotaciones_basket.csv', 'text/csv');
+  }
+  function escapeCSV(s){ if(s==null) return ''; return '"' + (''+s).replace(/"/g,'""') + '"'; }
+  function exportJSON(){
+    const out = JSON.stringify(state, null, 2);
+    downloadText(out, 'rotaciones_basket.json', 'application/json');
+  }
+  function downloadText(text, filename, mime){
+    const blob = new Blob([text], {type: mime || 'text/plain'});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a'); a.href = url; a.download = filename; document.body.appendChild(a); a.click();
+    setTimeout(()=>{ URL.revokeObjectURL(url); a.remove(); }, 500);
+  }
+  function handleImportFile(e){
+    const f = e.target.files[0];
+    if(!f) return;
+    const reader = new FileReader();
+    reader.onload = function(ev){
+      try{
+        const parsed = JSON.parse(ev.target.result);
+        if(!parsed.players || !Array.isArray(parsed.players)){
+          alert('Fichero JSON no válido (falta lista de players).');
+          return;
+        }
+        state = Object.assign(state, parsed);
+        state.players.forEach(p=>{
+          p.assignments = p.assignments || [];
+          while(p.assignments.length < state.quarters) p.assignments.push(false);
+          if(p.assignments.length > state.quarters) p.assignments = p.assignments.slice(0,state.quarters);
+        });
+        saveState(); renderAll();
+        alert('Importación correcta.');
+      }catch(err){
+        alert('Error al importar JSON: ' + err);
+      }
+    };
+    reader.readAsText(f);
+    e.target.value = '';
+  }
+
+  function renderTimer(){
+    const secs = state.timerSeconds || (state.quarterMinutes * 60);
+    timerDisplay.textContent = formatTime(secs);
+    if(state.timerRunning) startInterval();
+    else stopInterval();
+  }
+  function formatTime(s){
+    const mm = Math.floor(s/60).toString().padStart(2,'0');
+    const ss = (s%60).toString().padStart(2,'0');
+    return mm + ':' + ss;
+  }
+  function startInterval(){
+    if(timerInterval) return;
+    state.timerRunning = true;
+    timerInterval = setInterval(()=>{
+      state.timerSeconds = Math.max(0, (state.timerSeconds || (state.quarterMinutes*60)) - 1);
+      timerDisplay.textContent = formatTime(state.timerSeconds);
+      if(state.timerSeconds === 0){
+        beep();
+        if(state.currentQuarter < state.quarters){
+          state.currentQuarter++;
+          selCurrentQuarter.value = state.currentQuarter;
+          state.timerSeconds = state.quarterMinutes * 60;
+          renderAll();
+        } else {
+          stopInterval();
+          state.timerRunning = false;
+          saveState();
+          alert('Partido terminado: se llegó al último cuarto.');
+        }
+      }
+      saveState();
+    }, 1000);
+  }
+  function stopInterval(){
+    if(timerInterval){ clearInterval(timerInterval); timerInterval = null; }
+    state.timerRunning = false;
+    saveState();
+  }
+  function startTimer(){
+    state.timerSeconds = state.timerSeconds || state.quarterMinutes * 60;
+    state.timerRunning = true;
+    startInterval();
+    saveState();
+  }
+  function stopTimer(){
+    stopInterval();
+    renderTimer();
+  }
+  function resetTimer(){
+    state.timerSeconds = state.quarterMinutes * 60;
+    renderTimer();
+    saveState();
+  }
+  function beep(){
+    try{
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(880, ctx.currentTime);
+      g.gain.setValueAtTime(0.0001, ctx.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.2, ctx.currentTime + 0.01);
+      o.connect(g); g.connect(ctx.destination);
+      o.start();
+      setTimeout(()=>{ g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.1); o.stop(ctx.currentTime + 0.15); }, 250);
+    }catch(e){ console.log('beep err', e); }
+  }
+
+  function validateAll(){
+    const problems = [];
+    for(let q=0;q<state.quarters;q++){
+      const n = playersCountInQuarter(q);
+      if(n > state.onCourtMax) problems.push('Q'+(q+1)+' tiene '+n+' jugadores (máx '+state.onCourtMax+').');
+    }
+    for(const p of state.players){
+      const c = computePlayerCount(p);
+      if(c < state.minPerPlayer) problems.push(p.name + ' tiene sólo ' + c + ' (mín '+state.minPerPlayer+').');
+      if(c > state.maxPerPlayer) problems.push(p.name + ' tiene ' + c + ' (máx '+state.maxPerPlayer+').');
+    }
+    if(problems.length===0) alert('Plan válido — no hay avisos.');
+    else alert('Avisos:\\n- ' + problems.join('\\n- '));
+  }
+
+  addPlayerBtn.onclick = ()=> addPlayer(newPlayerName.value);
+  applySettingsBtn.onclick = ()=>{
+    const q = Number(inpQuarters.value) || 8;
+    const qm = Number(inpQuarterMin.value) || 6;
+    const mn = Number(inpMinPer.value) || 2;
+    const mx = Number(inpMaxPer.value) || 7;
+    const on = Number(inpOnCourt.value) || 5;
+    if(q < 1 || q > 12){ alert('Cuartos entre 1 y 12.'); return; }
+    if(mn > mx){ alert('El mínimo no puede ser mayor que el máximo.'); return; }
+    if(q !== state.quarters){
+      state.players.forEach(p=>{
+        while(p.assignments.length < q) p.assignments.push(false);
+        if(p.assignments.length > q) p.assignments = p.assignments.slice(0,q);
+      });
+    }
+    state.quarters = q;
+    state.quarterMinutes = qm;
+    state.minPerPlayer = mn;
+    state.maxPerPlayer = mx;
+    state.onCourtMax = on;
+    state.timerSeconds = state.quarterMinutes * 60;
+    saveState(); renderAll();
+  };
+  resetAllBtn.onclick = resetAll;
+
+  prevQuarterBtn.onclick = ()=>{
+    if(state.currentQuarter > 1) state.currentQuarter--;
+    saveState(); renderAll();
+  };
+  nextQuarterBtn.onclick = ()=>{
+    if(state.currentQuarter < state.quarters) state.currentQuarter++;
+    saveState(); renderAll();
+  };
+  selCurrentQuarter.onchange = (e)=>{
+    state.currentQuarter = Number(e.target.value);
+    saveState(); renderAll();
+  };
+
+  startTimerBtn.onclick = ()=> { startTimer(); saveState(); };
+  stopTimerBtn.onclick = ()=> { stopTimer(); saveState(); };
+  resetTimerBtn.onclick = ()=> { resetTimer(); saveState(); };
+
+  autoAssignBtn.onclick = ()=> { if(confirm('¿Generar rotación automáticamente? Esto modificará las asignaciones actuales.')) autoAssign(); };
+  validateBtn.onclick = ()=> validateAll();
+  exportCSVBtn.onclick = exportCSV;
+  exportJSONBtn.onclick = exportJSON;
+  importFileInput.onchange = handleImportFile;
+
+  window.RotApp = { state };
+
+  loadState();
+  renderAll();
+
+})();
+</script>
+</body>
+</html>
